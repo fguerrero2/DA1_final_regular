@@ -9,7 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ar.edu.dai.robotmonitor.model.Robot
+import ar.edu.dai.robotmonitor.model.OperationState
 
 /** Punto de entrada: recolecta el estado respetando el ciclo de vida y delega acciones. */
 @Composable
@@ -67,7 +67,7 @@ fun RobotScreen(
                     modifier = Modifier.fillMaxWidth()) { Text("Actualizar") }
                 if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(state.message, style = MaterialTheme.typography.bodyMedium)
-                Text("Resultado: ${state.operationResult}", style = MaterialTheme.typography.bodyMedium)
+                Text("Última acción: ${state.operationResult}", style = MaterialTheme.typography.bodyMedium)
             }
             item {
                 FilterChip(
@@ -84,15 +84,16 @@ fun RobotScreen(
                     Text("Ningún robot en condición crítica.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            items(state.robots, key = { it.id }) { robot ->
-                RobotCard(robot, onOperation = { onOperation(robot.id) })
+            items(state.robots, key = { it.robot.id }) { item ->
+                RobotCard(item, onOperation = { onOperation(item.robot.id) })
             }
         }
     }
 }
 
 @Composable
-private fun RobotCard(robot: Robot, onOperation: () -> Unit) {
+private fun RobotCard(item: RobotItem, onOperation: () -> Unit) {
+    val robot = item.robot
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("${robot.id} · ${robot.name}", style = MaterialTheme.typography.titleMedium)
@@ -104,11 +105,33 @@ private fun RobotCard(robot: Robot, onOperation: () -> Unit) {
             Text("Batería: ${robot.battery}% · Estado: ${robot.status}")
             LinearProgressIndicator(progress = (robot.battery / 100f).coerceIn(0f, 1f),
                 modifier = Modifier.fillMaxWidth())
-            val seconds = ((System.currentTimeMillis() - robot.updatedAt) / 1000L).coerceAtLeast(0)
-            Text("Antigüedad al renderizar: ${seconds}s", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = onOperation, modifier = Modifier.fillMaxWidth()) {
-                Text("Solicitar operación")
+            Text("Antigüedad de telemetría: ${item.telemetryAgeSeconds} s",
+                style = MaterialTheme.typography.bodySmall)
+            item.operation?.let { OperationStatus(it) }
+            Button(onClick = onOperation, enabled = item.canRequest, modifier = Modifier.fillMaxWidth()) {
+                Text(if (item.operation is OperationState.InProgress) "Solicitud en curso..." else "Solicitar operación")
+            }
+            if (!item.canRequest) {
+                Text("No se puede solicitar: ${item.blockReasons.joinToString("; ")}.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
+}
+
+/** Resultado de la última solicitud del robot. Cada caso se muestra de forma distinta. */
+@Composable
+private fun OperationStatus(operation: OperationState) {
+    val (text, color) = when (operation) {
+        OperationState.InProgress ->
+            "Solicitud en curso: esperando respuesta del gateway." to MaterialTheme.colorScheme.onSurfaceVariant
+        is OperationState.Accepted ->
+            "Aceptada: ${operation.detail}. La aceptación no confirma la ejecución física." to MaterialTheme.colorScheme.primary
+        is OperationState.Rejected ->
+            "Rechazada explícitamente: ${operation.detail}." to MaterialTheme.colorScheme.error
+        OperationState.Unknown ->
+            "Resultado desconocido por falla de comunicación. No se reenvía automáticamente: " +
+                "verificar el estado del robot antes de volver a solicitar." to MaterialTheme.colorScheme.tertiary
+    }
+    Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
 }
