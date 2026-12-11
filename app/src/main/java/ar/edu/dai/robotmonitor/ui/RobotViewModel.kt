@@ -14,18 +14,40 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** Situación de los datos de la flota que la pantalla debe distinguir. */
+enum class FleetStatus {
+    LOADING,          // Carga inicial: todavía no hay datos confirmados.
+    CONTENT,          // Hay robots confirmados por la última consulta exitosa.
+    EMPTY,            // La última consulta exitosa devolvió una lista vacía.
+    ERROR_NO_DATA,    // Falló la consulta y nunca hubo datos confirmados.
+    ERROR_WITH_DATA   // Falló la consulta; se muestran los datos almacenados.
+}
 
 /** Estado completo que la pantalla dibuja. La UI no guarda estado de negocio propio. */
 data class RobotUiState(
     val robots: List<Robot> = emptyList(),
     val search: String = "",
+    val status: FleetStatus = FleetStatus.LOADING,
+    val lastSyncAt: Long? = null,
     val loading: Boolean = false,
-    val message: String = "Sin información",
+    val message: String = "Cargando flota...",
+    val operationResult: String = "Sin solicitudes",
+    val operatorLoading: Boolean = false,
+    val operatorMessage: String = "Sin consulta"
+)
+
+/** Estado propio de la pantalla que no proviene de Room. */
+private data class ScreenState(
+    val loading: Boolean = false,
+    val refreshFailed: Boolean = false,
     val operationResult: String = "Sin solicitudes",
     val operatorLoading: Boolean = false,
     val operatorMessage: String = "Sin consulta"
@@ -36,18 +58,33 @@ class RobotViewModel(
     private val operatorRepository: OperatorRepository
 ) : ViewModel() {
 
-    private val fleet = MutableStateFlow(RobotUiState())
+    private val screen = MutableStateFlow(ScreenState())
     private val search = MutableStateFlow("")
 
-    /** Estado observable: la lista visible se deriva de la flota y de la búsqueda. */
-    val uiState: StateFlow<RobotUiState> = combine(fleet, search) { state, query ->
-        state.copy(
-            search = query,
-            robots = state.robots.filter {
-                it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true)
+    /** Estado observable: combina la flota de Room, el estado de la pantalla y la búsqueda. */
+    val uiState: StateFlow<RobotUiState> =
+        combine(robotRepository.fleet, screen, search) { fleet, s, query ->
+            val status = when {
+                fleet.lastSyncAt == null && s.refreshFailed -> FleetStatus.ERROR_NO_DATA
+                fleet.lastSyncAt == null -> FleetStatus.LOADING
+                s.refreshFailed -> FleetStatus.ERROR_WITH_DATA
+                fleet.robots.isEmpty() -> FleetStatus.EMPTY
+                else -> FleetStatus.CONTENT
             }
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RobotUiState())
+            RobotUiState(
+                robots = fleet.robots.filter {
+                    it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true)
+                },
+                search = query,
+                status = status,
+                lastSyncAt = fleet.lastSyncAt,
+                loading = s.loading,
+                message = messageFor(status, fleet.lastSyncAt, fleet.robots.isEmpty()),
+                operationResult = s.operationResult,
+                operatorLoading = s.operatorLoading,
+                operatorMessage = s.operatorMessage
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RobotUiState())
 
     private var refreshJob: Job? = null
     private var operatorJob: Job? = null
@@ -65,24 +102,24 @@ class RobotViewModel(
     fun refresh() {
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
-            fleet.update { it.copy(loading = true) }
+            screen.update { it.copy(loading = true) }
             try {
-                val robots = robotRepository.fetchRobots()
-                fleet.update { it.copy(robots = robots, message = "Consulta finalizada") }
+                robotRepository.refresh()
+                screen.update { it.copy(refreshFailed = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Se conservan los últimos datos; la persistencia y los estados se completan en el punto 2.
-                fleet.update { it.copy(message = "Error de comunicación al consultar la flota") }
+                // Room no se modifica: se conserva la última información válida.
+                screen.update { it.copy(refreshFailed = true) }
             } finally {
-                fleet.update { it.copy(loading = false) }
+                screen.update { it.copy(loading = false) }
             }
         }
     }
 
     fun requestOperation(id: String) {
         viewModelScope.launch {
-            fleet.update { it.copy(operationResult = "Enviando solicitud para $id...") }
+            screen.update { it.copy(operationResult = "Enviando solicitud para $id...") }
             val text = try {
                 val reply = robotRepository.requestOperation(id)
                 if (reply.accepted) "$id: solicitud aceptada (${reply.detail})"
@@ -92,7 +129,7 @@ class RobotViewModel(
             } catch (e: Exception) {
                 "$id: resultado desconocido por falla de comunicación"
             }
-            fleet.update { it.copy(operationResult = text) }
+            screen.update { it.copy(operationResult = text) }
         }
     }
 
@@ -100,7 +137,7 @@ class RobotViewModel(
     fun fetchOperator() {
         if (operatorJob?.isActive == true) return
         operatorJob = viewModelScope.launch {
-            fleet.update { it.copy(operatorLoading = true, operatorMessage = "Consultando operador...") }
+            screen.update { it.copy(operatorLoading = true, operatorMessage = "Consultando operador...") }
             val text = try {
                 val info = operatorRepository.fetchOperator()
                 "${info.origin}: ${info.name} (${info.username})"
@@ -109,11 +146,27 @@ class RobotViewModel(
             } catch (e: Exception) {
                 "No se pudo consultar el operador."
             }
-            fleet.update { it.copy(operatorLoading = false, operatorMessage = text) }
+            screen.update { it.copy(operatorLoading = false, operatorMessage = text) }
+        }
+    }
+
+    private fun messageFor(status: FleetStatus, lastSyncAt: Long?, storedEmpty: Boolean): String {
+        val time = lastSyncAt?.let { TIME_FORMAT.format(Instant.ofEpochMilli(it)) }
+        return when (status) {
+            FleetStatus.LOADING -> "Cargando flota..."
+            FleetStatus.CONTENT -> "Flota actualizada a las $time"
+            FleetStatus.EMPTY -> "Flota vacía confirmada a las $time"
+            FleetStatus.ERROR_NO_DATA -> "Error de comunicación. No hay datos almacenados."
+            FleetStatus.ERROR_WITH_DATA ->
+                if (storedEmpty) "Error de comunicación. Última flota confirmada vacía a las $time."
+                else "Error de comunicación. Se muestran los datos almacenados de las $time."
         }
     }
 
     companion object {
+        private val TIME_FORMAT: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
+
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as RobotApplication

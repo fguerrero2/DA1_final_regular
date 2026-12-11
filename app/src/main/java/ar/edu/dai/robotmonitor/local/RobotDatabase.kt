@@ -10,9 +10,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
-// Infraestructura disponible, todavía no integrada en la aplicación inicial.
 @Entity(tableName = "robots")
 data class RobotEntity(
     @PrimaryKey val id: String,
@@ -23,19 +23,41 @@ data class RobotEntity(
     val updatedAt: Long
 )
 
+/** Fila única (id = 0) con el instante de la última consulta HTTP exitosa. */
+@Entity(tableName = "sync_state")
+data class SyncStateEntity(
+    @PrimaryKey val id: Int = 0,
+    val lastSuccessAt: Long
+)
+
 @Dao
-interface RobotDao {
+abstract class RobotDao {
     @Query("SELECT * FROM robots ORDER BY id")
-    fun observarTodos(): Flow<List<RobotEntity>>
+    abstract fun observarTodos(): Flow<List<RobotEntity>>
+
+    /** null = nunca hubo una consulta exitosa (no hay datos confirmados). */
+    @Query("SELECT lastSuccessAt FROM sync_state WHERE id = 0")
+    abstract fun observarUltimaSincronizacion(): Flow<Long?>
 
     @Query("DELETE FROM robots")
-    suspend fun eliminarTodos()
+    abstract suspend fun eliminarTodos()
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertarTodos(robots: List<RobotEntity>)
+    abstract suspend fun insertarTodos(robots: List<RobotEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun guardarSincronizacion(state: SyncStateEntity)
+
+    /** Reemplazo atómico: o se aplican los tres pasos, o no se aplica ninguno. */
+    @Transaction
+    open suspend fun reemplazarFlota(robots: List<RobotEntity>, syncedAt: Long) {
+        eliminarTodos()
+        insertarTodos(robots)
+        guardarSincronizacion(SyncStateEntity(lastSuccessAt = syncedAt))
+    }
 }
 
-@Database(entities = [RobotEntity::class], version = 1, exportSchema = false)
+@Database(entities = [RobotEntity::class, SyncStateEntity::class], version = 1, exportSchema = false)
 abstract class RobotDatabase : RoomDatabase() {
     abstract fun robotDao(): RobotDao
 
