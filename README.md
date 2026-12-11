@@ -11,7 +11,7 @@ Proyecto adaptado de **Jornadas** (`android.zip`) con el mismo Gradle Wrapper, A
 
 | Componente | Versión conservada de Jornadas |
 |---|---|
-| Gradle | 8.7 |
+| Gradle | 8.9 |
 | AGP | 8.5.2 |
 | Kotlin y kapt | 1.9.24 |
 | Compose Compiler | 1.5.14 |
