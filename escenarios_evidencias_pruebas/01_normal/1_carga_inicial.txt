@@ -1,0 +1,21 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:01:54
+Última acción: Sin solicitudes
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 3
+R01 · Atlas
+Sector: Recepción
+Batería: 65% · Estado: IDLE
+Antigüedad de telemetría: 6 s
+Solicitar operación
+R02 · Nexo
+CONDICIÓN CRÍTICA
+Sector: Pasillo
+Batería: 15% · Estado: IDLE
+Antigüedad de telemetría: 6 s

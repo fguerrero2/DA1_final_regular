@@ -1,0 +1,18 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+R01
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:06:28
+Última acción: R01: resultado desconocido por falla de comunicación.
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 1
+R01 · Atlas
+Sector: Recepción
+Batería: 65% · Estado: IDLE
+Antigüedad de telemetría: 10 s
+Resultado desconocido por falla de comunicación. No se reenvía automáticamente: verificar el estado del robot antes de volver a solicitar.
+Solicitar operación

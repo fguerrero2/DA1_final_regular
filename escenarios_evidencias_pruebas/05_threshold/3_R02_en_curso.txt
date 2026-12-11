@@ -1,0 +1,19 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+R02
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:04:59
+Última acción: R02: solicitud en curso.
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 1
+R02 · Nexo
+Sector: Pasillo
+Batería: 20% · Estado: IDLE
+Antigüedad de telemetría: 5 s
+Solicitud en curso: esperando respuesta del gateway.
+Solicitud en curso...
+No se puede solicitar: ya hay una solicitud en curso para este robot.

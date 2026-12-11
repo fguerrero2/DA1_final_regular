@@ -1,0 +1,1 @@
+23:03:23.882 GET /robots #1 mode=LOW_BATTERY

@@ -1,0 +1,11 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+Buscar por nombre o ID
+Actualizar
+Error de comunicación. Última flota confirmada vacía a las 23:07:27.
+Última acción: Sin solicitudes
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 0
