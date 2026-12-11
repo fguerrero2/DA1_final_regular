@@ -15,3 +15,6 @@ data class OperationResult(val accepted: Boolean, val detail: String)
 
 /** Ficha del directorio ficticio de operadores, con el origen que la respondió. */
 data class OperatorInfo(val origin: String, val name: String, val username: String)
+
+/** Flota almacenada en Room y el instante de la última consulta exitosa (null = nunca). */
+data class FleetSnapshot(val robots: List<Robot>, val lastSyncAt: Long?)
