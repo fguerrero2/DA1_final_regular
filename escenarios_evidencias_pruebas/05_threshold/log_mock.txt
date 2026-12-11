@@ -1,0 +1,3 @@
+23:04:32.752 GET /robots #1 mode=THRESHOLD
+23:04:59.335 GET /robots #2 mode=THRESHOLD
+23:05:01.187 POST /robots/R02/operations #1 mode=ACCEPTED

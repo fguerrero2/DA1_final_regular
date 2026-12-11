@@ -1,0 +1,22 @@
+Consultar operador
+Sin consulta
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:03:50
+Última acción: Sin solicitudes
+Solo críticos (ERROR o batería &lt; 20%)
+Robots críticos: 2 de 3
+R01 · Atlas
+CONDICIÓN CRÍTICA
+Sector: Recepción
+Batería: 10% · Estado: IDLE
+Antigüedad de telemetría: 15 s
+Solicitar operación
+No se puede solicitar: batería 10% (se requiere 20% o más).
+R02 · Nexo
+CONDICIÓN CRÍTICA
+Sector: Pasillo
+Batería: 15% · Estado: IDLE
+Antigüedad de telemetría: 15 s
+Solicitar operación
+No se puede solicitar: batería 15% (se requiere 20% o más).

@@ -1,0 +1,18 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+R03
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:04:17
+Última acción: R03: solicitud aceptada (no confirma ejecución física).
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 1
+R03 · Orion
+Sector: Depósito
+Batería: 80% · Estado: IDLE
+Antigüedad de telemetría: 9 s
+Aceptada: Solicitud aceptada por el gateway. La aceptación no confirma la ejecución física.
+Solicitar operación

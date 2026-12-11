@@ -1,0 +1,19 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+R03
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:04:17
+Última acción: R03: solicitud en curso.
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 1
+R03 · Orion
+Sector: Depósito
+Batería: 80% · Estado: IDLE
+Antigüedad de telemetría: 4 s
+Solicitud en curso: esperando respuesta del gateway.
+Solicitud en curso...
+No se puede solicitar: ya hay una solicitud en curso para este robot.

@@ -1,0 +1,11 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+Buscar por nombre o ID
+Actualizar
+Error de comunicación. No hay datos almacenados.
+Última acción: Sin solicitudes
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 0

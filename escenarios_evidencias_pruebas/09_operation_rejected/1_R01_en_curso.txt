@@ -1,0 +1,18 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+R01
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:06:05
+Última acción: R01: solicitud rechazada explícitamente.
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 1
+R01 · Atlas
+Sector: Recepción
+Batería: 65% · Estado: IDLE
+Antigüedad de telemetría: 4 s
+Rechazada explícitamente: Solicitud rechazada por el gateway.
+Solicitar operación

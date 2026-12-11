@@ -1,0 +1,18 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:04:33
+Última acción: Sin solicitudes
+Solo críticos (ERROR o batería &lt; 20%)
+Robots críticos: 1 de 3
+R03 · Orion
+CONDICIÓN CRÍTICA
+Sector: Depósito
+Batería: 80% · Estado: ERROR
+Antigüedad de telemetría: 14 s
+Solicitar operación
+No se puede solicitar: estado ERROR (se requiere IDLE).

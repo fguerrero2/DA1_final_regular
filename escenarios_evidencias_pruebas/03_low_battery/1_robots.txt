@@ -1,0 +1,23 @@
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 3
+R01 · Atlas
+CONDICIÓN CRÍTICA
+Sector: Recepción
+Batería: 10% · Estado: IDLE
+Antigüedad de telemetría: 7 s
+Solicitar operación
+No se puede solicitar: batería 10% (se requiere 20% o más).
+R02 · Nexo
+CONDICIÓN CRÍTICA
+Sector: Pasillo
+Batería: 15% · Estado: IDLE
+Antigüedad de telemetría: 7 s
+Solicitar operación
+No se puede solicitar: batería 15% (se requiere 20% o más).
+R03 · Orion
+CONDICIÓN CRÍTICA
+Sector: Depósito
+Batería: 80% · Estado: ERROR
+Antigüedad de telemetría: 7 s
+Solicitar operación
+No se puede solicitar: estado ERROR (se requiere IDLE).

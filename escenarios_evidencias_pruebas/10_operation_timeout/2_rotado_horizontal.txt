@@ -1,0 +1,10 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+R01
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:06:28
+Última acción: R01: resultado desconocido por falla de comunicación.

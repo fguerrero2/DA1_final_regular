@@ -1,0 +1,18 @@
+Robot Operations Monitor
+DAI · Proyecto base
+Operador
+Consultar operador
+Sin consulta
+R02
+Buscar por nombre o ID
+Actualizar
+Flota actualizada a las 23:04:59
+Última acción: R02: solicitud aceptada (no confirma ejecución física).
+Solo críticos (ERROR o batería &lt; 20%)
+Robots: 1
+R02 · Nexo
+Sector: Pasillo
+Batería: 20% · Estado: IDLE
+Antigüedad de telemetría: 10 s
+Aceptada: Solicitud aceptada por el gateway. La aceptación no confirma la ejecución física.
+Solicitar operación

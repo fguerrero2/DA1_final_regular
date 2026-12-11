@@ -1,0 +1,4 @@
+23:01:53.450 GET /robots #1 mode=NORMAL   (carga inicial)
+23:02:20.732 POST /robots/R01/operations #1 mode=ACCEPTED   (primer intento de captura, descartado)
+23:02:49.341 GET /robots #2 mode=NORMAL
+23:02:51.200 POST /robots/R01/operations #2 mode=ACCEPTED
