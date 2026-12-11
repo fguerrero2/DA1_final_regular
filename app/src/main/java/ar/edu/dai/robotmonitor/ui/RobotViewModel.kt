@@ -35,6 +35,8 @@ enum class FleetStatus {
 data class RobotUiState(
     val robots: List<Robot> = emptyList(),
     val search: String = "",
+    val onlyCritical: Boolean = false,
+    val totalRobots: Int = 0,
     val status: FleetStatus = FleetStatus.LOADING,
     val lastSyncAt: Long? = null,
     val loading: Boolean = false,
@@ -60,10 +62,11 @@ class RobotViewModel(
 
     private val screen = MutableStateFlow(ScreenState())
     private val search = MutableStateFlow("")
+    private val onlyCritical = MutableStateFlow(false)
 
-    /** Estado observable: combina la flota de Room, el estado de la pantalla y la búsqueda. */
+    /** Estado observable: combina la flota de Room, el estado de la pantalla, la búsqueda y el filtro. */
     val uiState: StateFlow<RobotUiState> =
-        combine(robotRepository.fleet, screen, search) { fleet, s, query ->
+        combine(robotRepository.fleet, screen, search, onlyCritical) { fleet, s, query, critical ->
             val status = when {
                 fleet.lastSyncAt == null && s.refreshFailed -> FleetStatus.ERROR_NO_DATA
                 fleet.lastSyncAt == null -> FleetStatus.LOADING
@@ -72,10 +75,14 @@ class RobotViewModel(
                 else -> FleetStatus.CONTENT
             }
             RobotUiState(
-                robots = fleet.robots.filter {
-                    it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true)
+                robots = fleet.robots.filter { robot ->
+                    val matchesSearch = robot.name.contains(query, ignoreCase = true) ||
+                        robot.id.contains(query, ignoreCase = true)
+                    matchesSearch && (!critical || robot.isCritical)
                 },
                 search = query,
+                onlyCritical = critical,
+                totalRobots = fleet.robots.size,
                 status = status,
                 lastSyncAt = fleet.lastSyncAt,
                 loading = s.loading,
@@ -96,6 +103,11 @@ class RobotViewModel(
 
     fun onSearchChange(query: String) {
         search.value = query
+    }
+
+    /** Alterna entre todos los robots y solo los que están en condición crítica. */
+    fun onCriticalFilterChange(enabled: Boolean) {
+        onlyCritical.value = enabled
     }
 
     /** Consulta manual. Se ignora si ya hay una consulta en curso. */

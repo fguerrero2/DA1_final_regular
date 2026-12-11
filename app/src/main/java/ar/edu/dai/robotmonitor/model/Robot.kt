@@ -8,7 +8,14 @@ data class Robot(
     val battery: Int,
     val status: String,
     val updatedAt: Long // Epoch milliseconds; instante de generación de la muestra.
-)
+) {
+    /** Condición crítica: estado ERROR o batería estrictamente inferior al 20%. */
+    val isCritical: Boolean get() = status == "ERROR" || battery < CRITICAL_BATTERY
+
+    companion object {
+        const val CRITICAL_BATTERY = 20
+    }
+}
 
 /** Respuesta del gateway a una solicitud operativa. Aceptar no implica ejecución física. */
 data class OperationResult(val accepted: Boolean, val detail: String)
