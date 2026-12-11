@@ -462,6 +462,121 @@ Los pasos 4 a 6 muestran que la lista filtrada se actualiza cuando cambia la flo
 
 El filtro se conserva ante rotación porque vive en el ViewModel, pero no tras la muerte del proceso: al reabrir arranca apagado. La consigna solo pide conservarlo ante cambios de configuración. Si se quisiera mantenerlo también tras la muerte del proceso, se podría guardar en un `SavedStateHandle`.
 
-## Pendiente
+## 4. Validación de solicitudes y feedback
 
-- **Punto 4:** las cuatro condiciones para solicitar, validadas también en el ViewModel, y el bloqueo de solicitudes duplicadas por robot.
+### Problema inicial
+
+El botón "Solicitar operación" estaba siempre habilitado y enviaba la solicitud sin validar nada. No había control de solicitudes en curso, así que varios toques generaban varios POST. El resultado era un único texto global. Después del punto 1 ya distinguía aceptada, rechazada y desconocida, pero no mostraba "en curso" por robot ni explicaba por qué no se podía solicitar. La antigüedad de la telemetría se calculaba dentro del composable con `System.currentTimeMillis()` y solo se actualizaba al recomponer.
+
+### Idea de la solución
+
+- Las cuatro condiciones son una **función pura** (`OperationRules.blockReasons`) que devuelve la lista de motivos por los que no se puede solicitar. Lista vacía = se puede.
+- El ViewModel usa esa misma función en dos lugares: al **armar el estado** (para habilitar el botón y mostrar el motivo) y al **procesar la acción** en `requestOperation` (validación fuera del botón).
+- El resultado de cada robot es un `OperationState` guardado en memoria en el ViewModel. Sobrevive a la rotación y a la vuelta desde segundo plano. No se persiste, así que tras la muerte del proceso no queda nada pendiente que reenviar.
+- Un **reloj** de un segundo en el ViewModel hace avanzar la antigüedad de la telemetría aunque no cambien los datos.
+
+```
+ storedFleet (Room) ─┐
+ screen.operations ──┤
+ search, filtro ─────┼──▶ combine ──▶ RobotItem(robot, antigüedad, blockReasons, operation) ──▶ RobotCard
+ clock (1 s) ────────┘                         ▲
+                                               │ OperationRules.blockReasons(robot, hora, enCurso)
+                                               ▼
+ RobotCard ──toque──▶ requestOperation(id) ──▶ ¿motivos? ──sí──▶ "no se envió (motivo)"
+                                               │ no
+                                               ▼
+                                 operations[id] = InProgress  (sin suspensión entre verificar y marcar)
+                                               │
+                                               ▼
+                         POST único ──▶ Accepted / Rejected / Unknown
+```
+
+### Cambios por archivo
+
+**`model/Operation.kt` (nuevo)**
+- `OperationRules.blockReasons(robot, now, requestInProgress)` evalúa las cuatro condiciones y devuelve **todos** los motivos que fallan:
+
+  | Condición | Bloquea si | Límite permitido |
+  |---|---|---|
+  | Estado IDLE | `status != "IDLE"` | — |
+  | Batería ≥ 20% | `battery < 20` | 20% se permite |
+  | Telemetría ≤ 30 s | `now - updatedAt > 30 000 ms` (o fecha futura) | 30 s exactos se permiten |
+  | Sin solicitud en curso | `requestInProgress` | — |
+
+- El motivo de telemetría muestra un decimal (por ejemplo "30.4 s"), para que no se lea "30 s (máximo 30 s)".
+- `OperationState`: `InProgress`, `Accepted(detail)`, `Rejected(detail)` y `Unknown`. `Accepted` documenta que la aceptación no demuestra la ejecución física.
+- No depende de Android, de la UI ni de la red.
+
+**`ui/RobotViewModel.kt`**
+- **`RobotItem`** (nuevo): cada robot llega a la pantalla con `telemetryAgeSeconds`, `blockReasons`, `canRequest` y `operation`. `RobotUiState.robots` pasa a ser `List<RobotItem>`.
+- **`ScreenState.operations`**: mapa `id → OperationState`, en memoria.
+- **`storedFleet`**: la flota de Room como `StateFlow` con `SharingStarted.Eagerly`. `requestOperation` la lee de forma síncrona y el `combine` usa el mismo flujo, así que hay una sola fuente.
+- **`clock`**: emite la hora cada segundo y entra al `combine`, que pasa a tener cinco flujos. Con `WhileSubscribed(5_000)` se detiene en segundo plano.
+- **`now`** se inyecta en el constructor (por defecto `System.currentTimeMillis()`).
+- **`requestOperation(id)`**:
+  1. Busca el robot en la flota almacenada.
+  2. Calcula los motivos con la hora actual (`now()`).
+  3. Si hay motivos, no envía nada y deja el motivo en "Última acción".
+  4. Si no hay motivos, marca `InProgress` antes de lanzar la corrutina. Verificar y marcar ocurren en el hilo principal sin suspensión entre ambos, así que un segundo toque encuentra `InProgress` y se rechaza.
+  5. Hace una sola llamada, sin reintentos.
+  6. Traduce la respuesta: `accepted = true` → `Accepted`, `accepted = false` → `Rejected`, excepción → `Unknown`. `CancellationException` se relanza.
+
+**`ui/RobotScreen.kt`**
+- `RobotCard` recibe un `RobotItem`.
+  - Muestra "Antigüedad de telemetría: N s", calculada por el ViewModel.
+  - El botón se habilita con `canRequest` y dice "Solicitud en curso..." mientras espera respuesta.
+  - Si no se puede solicitar, muestra "No se puede solicitar: <motivos>." en color de error.
+- `OperationStatus` (nuevo) muestra el resultado con un texto y un color distintos para cada caso:
+
+  | Estado | Texto |
+  |---|---|
+  | En curso | "Solicitud en curso: esperando respuesta del gateway." |
+  | Aceptada | "Aceptada: … La aceptación no confirma la ejecución física." |
+  | Rechazada | "Rechazada explícitamente: …" |
+  | Desconocida | "Resultado desconocido por falla de comunicación. No se reenvía automáticamente: verificar el estado del robot antes de volver a solicitar." |
+
+- "Resultado:" pasa a llamarse "Última acción:"; ahí también aparece el motivo cuando el ViewModel rechaza una acción.
+
+### Cumplimiento de la consigna
+
+| Requisito | Resolución |
+|---|---|
+| Cuatro condiciones simultáneas | `OperationRules.blockReasons`: se puede solicitar solo si la lista de motivos está vacía. |
+| Antigüedad calculada desde `updatedAt` | `telemetryAgeMs = now - robot.updatedAt`, en milisegundos; el reloj la hace avanzar cada segundo. |
+| Validación también fuera del botón | `requestOperation` recalcula los motivos con la flota almacenada y la hora actual antes de llamar a la red. |
+| Evitar duplicados mientras hay una en curso | Marca `InProgress` antes de lanzar la corrutina, sin suspensión entre verificar y marcar; la cuarta condición bloquea el resto. |
+| Mostrar el motivo | "No se puede solicitar: <motivos>." en la tarjeta, y en "Última acción" si el ViewModel rechaza la acción. |
+| Distinguir en curso, aceptada, rechazada y desconocida | `OperationState` con cuatro casos, cada uno con texto y color propios. |
+| La aceptación no demuestra ejecución física | El texto de "Aceptada" y de "Última acción" lo aclaran. |
+| No reenviar al rotar, reiniciar o recuperar la comunicación | Una sola llamada por acción, sin reintentos. Ninguna otra acción dispara solicitudes, y el estado no se persiste. |
+| Resultados disponibles al volver de segundo plano | `operations` vive en el ViewModel; la corrutina termina en `viewModelScope` aunque la pantalla no esté visible. |
+| No se exige persistir solicitudes, parada de emergencia ni validación del servidor | No se implementaron. |
+
+### Verificación
+
+Probado en emulador con la build Debug. Se usó la búsqueda por ID para ver un robot a la vez y se contaron los POST en el log `RobotMock`:
+
+| # | Escenario | Acción | Resultado |
+|---|---|---|---|
+| A | `normal`, R02 | Ver la tarjeta | Deshabilitado: "batería 15% (se requiere 20% o más)" |
+| B | `normal`, R03 | Ver la tarjeta | Deshabilitado: "estado ERROR (se requiere IDLE)" |
+| C | `normal`, R01 | Dos toques seguidos | "Solicitud en curso…" y luego "Aceptada…"; **un solo POST** |
+| D | `normal`, R01 | Solicitar, HOME 4 s y volver | Sigue "Aceptada"; un solo POST |
+| E | `operation_rejected`, R01 | Solicitar | "Rechazada explícitamente: Solicitud rechazada por el gateway." |
+| F | `operation_timeout`, R01 | Solicitar | "Resultado desconocido por falla de comunicación…" |
+| G | Después de F | Rotar, volver a `normal` y Actualizar | El resultado desconocido se conserva; **ningún POST nuevo** |
+| H | `normal`, R01 | Esperar más de 30 s sin actualizar | Se deshabilita solo: "telemetría de 36.9 s (máximo 30 s)" |
+| I | `stale`, R01 | Actualizar | "telemetría de 63.7 s (máximo 30 s)" |
+| J | `threshold`, R02 (20%) | Actualizar | Habilitado |
+| K | `working`, R01 | Actualizar | "estado WORKING (se requiere IDLE)" |
+| L | `operation_timeout`, R01 | Solicitar, `force-stop` con la solicitud en curso y reabrir | "Última acción: Sin solicitudes"; **ningún POST** al reabrir (solo el GET de la carga inicial) |
+| M | `normal`, R01 | Solicitar, HOME más de 5 s y volver | "Aceptada": el resultado llegó en segundo plano y se conserva |
+
+El proyecto no tiene tests automatizados, por lo que la verificación fue manual. La guía paso a paso está en `cambiosManualesParte4.md`.
+
+### Limitaciones
+
+- **Los resultados no sobreviven a la muerte del proceso.** La consigna no lo exige, y es lo que garantiza que no haya reenvíos: tras reiniciar no queda ninguna solicitud pendiente.
+- **La validación fuera del botón no se puede disparar desde la interfaz,** porque el botón ya está deshabilitado cuando no se cumplen las condiciones. Se justifica en el código de `requestOperation`. En la prueba C, el segundo toque llega antes o después de que el botón se deshabilite, y en ambos casos hay un solo POST.
+- **Después de un resultado desconocido se permite volver a solicitar manualmente** si se cumplen las cuatro condiciones, porque la consigna solo prohíbe el reenvío automático. La pantalla advierte que hay que verificar el estado del robot antes.
+- **El servidor no valida nada:** el mock acepta o rechaza según la configuración, como aclara la consigna.
