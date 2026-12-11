@@ -8,13 +8,18 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import ar.edu.dai.robotmonitor.RobotApplication
 import ar.edu.dai.robotmonitor.data.OperatorRepository
 import ar.edu.dai.robotmonitor.data.RobotRepository
+import ar.edu.dai.robotmonitor.model.FleetSnapshot
+import ar.edu.dai.robotmonitor.model.OperationRules
+import ar.edu.dai.robotmonitor.model.OperationState
 import ar.edu.dai.robotmonitor.model.Robot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -31,9 +36,19 @@ enum class FleetStatus {
     ERROR_WITH_DATA   // Falló la consulta; se muestran los datos almacenados.
 }
 
+/** Un robot tal como lo dibuja la pantalla, con lo necesario para el botón de solicitud. */
+data class RobotItem(
+    val robot: Robot,
+    val telemetryAgeSeconds: Long,
+    val blockReasons: List<String>,   // Vacía = se puede solicitar.
+    val operation: OperationState?    // null = sin solicitudes en esta sesión.
+) {
+    val canRequest: Boolean get() = blockReasons.isEmpty()
+}
+
 /** Estado completo que la pantalla dibuja. La UI no guarda estado de negocio propio. */
 data class RobotUiState(
-    val robots: List<Robot> = emptyList(),
+    val robots: List<RobotItem> = emptyList(),
     val search: String = "",
     val onlyCritical: Boolean = false,
     val totalRobots: Int = 0,
@@ -50,6 +65,7 @@ data class RobotUiState(
 private data class ScreenState(
     val loading: Boolean = false,
     val refreshFailed: Boolean = false,
+    val operations: Map<String, OperationState> = emptyMap(),
     val operationResult: String = "Sin solicitudes",
     val operatorLoading: Boolean = false,
     val operatorMessage: String = "Sin consulta"
@@ -57,16 +73,33 @@ private data class ScreenState(
 
 class RobotViewModel(
     private val robotRepository: RobotRepository,
-    private val operatorRepository: OperatorRepository
+    private val operatorRepository: OperatorRepository,
+    private val now: () -> Long = { System.currentTimeMillis() }
 ) : ViewModel() {
 
     private val screen = MutableStateFlow(ScreenState())
     private val search = MutableStateFlow("")
     private val onlyCritical = MutableStateFlow(false)
 
-    /** Estado observable: combina la flota de Room, el estado de la pantalla, la búsqueda y el filtro. */
+    /**
+     * Última flota de Room, siempre disponible. La acción de solicitar la consulta de forma
+     * síncrona para validar sin depender de que la pantalla esté observando.
+     */
+    private val storedFleet: StateFlow<FleetSnapshot?> =
+        robotRepository.fleet.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Reloj de la pantalla: la antigüedad de la telemetría avanza aunque no cambien los datos. */
+    private val clock = flow {
+        while (true) {
+            emit(now())
+            delay(1_000)
+        }
+    }
+
+    /** Estado observable: flota de Room, estado de pantalla, búsqueda, filtro y reloj. */
     val uiState: StateFlow<RobotUiState> =
-        combine(robotRepository.fleet, screen, search, onlyCritical) { fleet, s, query, critical ->
+        combine(storedFleet, screen, search, onlyCritical, clock) { stored, s, query, critical, time ->
+            val fleet = stored ?: FleetSnapshot(emptyList(), null)
             val status = when {
                 fleet.lastSyncAt == null && s.refreshFailed -> FleetStatus.ERROR_NO_DATA
                 fleet.lastSyncAt == null -> FleetStatus.LOADING
@@ -75,11 +108,23 @@ class RobotViewModel(
                 else -> FleetStatus.CONTENT
             }
             RobotUiState(
-                robots = fleet.robots.filter { robot ->
-                    val matchesSearch = robot.name.contains(query, ignoreCase = true) ||
-                        robot.id.contains(query, ignoreCase = true)
-                    matchesSearch && (!critical || robot.isCritical)
-                },
+                robots = fleet.robots
+                    .filter { robot ->
+                        val matchesSearch = robot.name.contains(query, ignoreCase = true) ||
+                            robot.id.contains(query, ignoreCase = true)
+                        matchesSearch && (!critical || robot.isCritical)
+                    }
+                    .map { robot ->
+                        val operation = s.operations[robot.id]
+                        RobotItem(
+                            robot = robot,
+                            telemetryAgeSeconds = (OperationRules.telemetryAgeMs(robot, time) / 1000)
+                                .coerceAtLeast(0),
+                            blockReasons = OperationRules.blockReasons(
+                                robot, time, operation is OperationState.InProgress),
+                            operation = operation
+                        )
+                    },
                 search = query,
                 onlyCritical = critical,
                 totalRobots = fleet.robots.size,
@@ -129,19 +174,49 @@ class RobotViewModel(
         }
     }
 
+    /**
+     * Solicitud operativa. Valida las cuatro condiciones al procesar la acción, con la flota
+     * almacenada y la hora actual, aunque el botón ya esté deshabilitado. Se invoca desde el
+     * hilo principal: la verificación y la marca "en curso" ocurren sin suspensión entre
+     * ambas, por lo que dos toques seguidos no generan dos solicitudes.
+     */
     fun requestOperation(id: String) {
+        val robot = storedFleet.value?.robots?.firstOrNull { it.id == id }
+        if (robot == null) {
+            screen.update { it.copy(operationResult = "$id: no se envió la solicitud (robot no encontrado en la flota almacenada).") }
+            return
+        }
+        val inProgress = screen.value.operations[id] is OperationState.InProgress
+        val reasons = OperationRules.blockReasons(robot, now(), inProgress)
+        if (reasons.isNotEmpty()) {
+            screen.update { it.copy(operationResult = "$id: no se envió la solicitud (${reasons.joinToString("; ")}).") }
+            return
+        }
+        screen.update {
+            it.copy(
+                operations = it.operations + (id to OperationState.InProgress),
+                operationResult = "$id: solicitud en curso."
+            )
+        }
+        // Una sola llamada: no hay reintentos automáticos ni reenvíos al rotar o reconectar.
         viewModelScope.launch {
-            screen.update { it.copy(operationResult = "Enviando solicitud para $id...") }
-            val text = try {
+            val result = try {
                 val reply = robotRepository.requestOperation(id)
-                if (reply.accepted) "$id: solicitud aceptada (${reply.detail})"
-                else "$id: solicitud rechazada (${reply.detail})"
+                if (reply.accepted) OperationState.Accepted(reply.detail)
+                else OperationState.Rejected(reply.detail)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                "$id: resultado desconocido por falla de comunicación"
+                OperationState.Unknown
             }
-            screen.update { it.copy(operationResult = text) }
+            val summary = when (result) {
+                is OperationState.Accepted -> "solicitud aceptada (no confirma ejecución física)."
+                is OperationState.Rejected -> "solicitud rechazada explícitamente."
+                else -> "resultado desconocido por falla de comunicación."
+            }
+            screen.update {
+                it.copy(operations = it.operations + (id to result), operationResult = "$id: $summary")
+            }
         }
     }
 
