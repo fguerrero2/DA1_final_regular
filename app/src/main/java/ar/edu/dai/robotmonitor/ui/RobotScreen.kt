@@ -19,6 +19,7 @@ fun RobotRoute(viewModel: RobotViewModel) {
         state = state,
         onRefresh = viewModel::refresh,
         onSearchChange = viewModel::onSearchChange,
+        onCriticalFilterChange = viewModel::onCriticalFilterChange,
         onOperation = viewModel::requestOperation,
         onFetchOperator = viewModel::fetchOperator
     )
@@ -30,6 +31,7 @@ fun RobotScreen(
     state: RobotUiState,
     onRefresh: () -> Unit,
     onSearchChange: (String) -> Unit,
+    onCriticalFilterChange: (Boolean) -> Unit,
     onOperation: (String) -> Unit,
     onFetchOperator: () -> Unit
 ) {
@@ -67,7 +69,21 @@ fun RobotScreen(
                 Text(state.message, style = MaterialTheme.typography.bodyMedium)
                 Text("Resultado: ${state.operationResult}", style = MaterialTheme.typography.bodyMedium)
             }
-            item { Text("Robots: ${state.robots.size}", style = MaterialTheme.typography.titleMedium) }
+            item {
+                FilterChip(
+                    selected = state.onlyCritical,
+                    onClick = { onCriticalFilterChange(!state.onlyCritical) },
+                    label = { Text("Solo críticos (ERROR o batería < 20%)") }
+                )
+            }
+            item {
+                val count = if (state.onlyCritical) "Robots críticos: ${state.robots.size} de ${state.totalRobots}"
+                else "Robots: ${state.robots.size}"
+                Text(count, style = MaterialTheme.typography.titleMedium)
+                if (state.onlyCritical && state.robots.isEmpty() && state.totalRobots > 0 && state.search.isEmpty()) {
+                    Text("Ningún robot en condición crítica.", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
             items(state.robots, key = { it.id }) { robot ->
                 RobotCard(robot, onOperation = { onOperation(robot.id) })
             }
@@ -80,6 +96,10 @@ private fun RobotCard(robot: Robot, onOperation: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("${robot.id} · ${robot.name}", style = MaterialTheme.typography.titleMedium)
+            if (robot.isCritical) {
+                Text("CONDICIÓN CRÍTICA", color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelLarge)
+            }
             Text("Sector: ${robot.sector}")
             Text("Batería: ${robot.battery}% · Estado: ${robot.status}")
             LinearProgressIndicator(progress = (robot.battery / 100f).coerceIn(0f, 1f),
