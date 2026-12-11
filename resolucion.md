@@ -372,7 +372,96 @@ La configuración se cambió con `adb shell run-as` (equivalente a `cambiar-mock
 
 La atomicidad no se puede provocar con el mock, porque rechaza IDs duplicados antes de responder. Se justifica por el `@Transaction` de `reemplazarFlota`: si el insert falla, el borrado también se deshace y quedan los datos anteriores.
 
+## 3. Filtro reactivo
+
+### Problema inicial
+
+La pantalla solo tenía la búsqueda por nombre o ID. No había forma de ver únicamente los robots que requieren atención, y la regla de "condición crítica" no estaba definida en ningún lugar del código.
+
+### Idea de la solución
+
+El filtro es un `MutableStateFlow<Boolean>` más en el ViewModel y se suma al `combine` que ya arma el estado. Como la flota llega desde Room como `Flow`, la lista filtrada se recalcula sola tanto cuando cambia el filtro como cuando cambia la flota. Como el filtro vive en el ViewModel, sobrevive a la rotación.
+
+```
+ Room (fleet) ──┐
+ screen ────────┤
+ search ────────┼──▶ combine ──▶ filtro: búsqueda && (!onlyCritical || isCritical) ──▶ StateFlow<RobotUiState>
+ onlyCritical ──┘                                                                         │
+        ▲                                                                                 ▼
+        └──────────── onCriticalFilterChange() ◀──── FilterChip "Solo críticos" ◀── RobotScreen
+```
+
+### Cambios por archivo
+
+**`model/Robot.kt`**
+- La regla de condición crítica se define una sola vez, en el modelo:
+
+  ```kotlin
+  val isCritical: Boolean get() = status == "ERROR" || battery < CRITICAL_BATTERY
+
+  companion object {
+      const val CRITICAL_BATTERY = 20
+  }
+  ```
+
+- Es un **o**: alcanza con una de las dos condiciones. `battery < 20` es estrictamente menor, por lo que un robot con exactamente 20% no es crítico.
+- Al estar en el modelo, la UI y el filtro no repiten la regla, y el punto 4 puede reusar el umbral del 20%.
+
+**`ui/RobotViewModel.kt`**
+- Nuevo `private val onlyCritical = MutableStateFlow(false)`.
+- El `combine` pasa de tres a cuatro flujos: `robotRepository.fleet`, `screen`, `search` y `onlyCritical`. El filtro aplica la búsqueda y el filtro crítico juntos:
+
+  ```kotlin
+  robots = fleet.robots.filter { robot ->
+      val matchesSearch = robot.name.contains(query, ignoreCase = true) ||
+          robot.id.contains(query, ignoreCase = true)
+      matchesSearch && (!critical || robot.isCritical)
+  },
+  ```
+
+- `RobotUiState` incorpora `onlyCritical`, para que la UI dibuje el control, y `totalRobots`, la cantidad almacenada sin filtrar.
+- Nueva acción `onCriticalFilterChange(enabled: Boolean)`.
+- `FleetStatus` y el mensaje de la flota se siguen calculando con la flota completa (`fleet.robots`), no con la lista filtrada. Así "Flota vacía confirmada" depende de lo que hay en Room y no del filtro.
+
+**`ui/RobotScreen.kt`**
+- `RobotRoute` conecta `onCriticalFilterChange = viewModel::onCriticalFilterChange`, y `RobotScreen` recibe el parámetro nuevo.
+- `FilterChip` "Solo críticos (ERROR o batería < 20%)": muestra `state.onlyCritical` e invoca la acción. No guarda estado propio.
+- Contador: "Robots: N" con el filtro apagado y "Robots críticos: N de M" con el filtro encendido.
+- Aviso "Ningún robot en condición crítica." cuando el filtro no encuentra resultados, para no confundirlo con una flota vacía.
+- `RobotCard` agrega la marca "CONDICIÓN CRÍTICA" en color de error. La tarjeta ya mostraba el estado, la batería y la barra de progreso.
+
+### Cumplimiento de la consigna
+
+| Requisito | Resolución |
+|---|---|
+| Control para alternar entre todos y críticos | `FilterChip` "Solo críticos", que invoca `onCriticalFilterChange`. |
+| Condición crítica: ERROR **o** batería < 20% | `Robot.isCritical = status == "ERROR" \|\| battery < 20`. |
+| Se actualiza al cambiar el filtro | `onlyCritical` es un flujo dentro del `combine`. |
+| Se actualiza al cambiar la flota | La flota es el `Flow` de Room dentro del mismo `combine`; cada `refresh()` exitoso emite la flota nueva ya filtrada. |
+| Conservar el filtro ante rotación | El filtro vive en el ViewModel, que sobrevive a los cambios de configuración. |
+| Mantener la búsqueda por nombre o ID | Se combina con el filtro (búsqueda **y** criticidad); la prueba se hace con búsqueda vacía. |
+| La UI muestra estado y batería | `RobotCard`: "Batería: N% · Estado: X" y barra de progreso. |
+
+### Verificación
+
+Probado en emulador con la build Debug, con búsqueda vacía y en este orden:
+
+| # | Escenario | Acción | Resultado |
+|---|---|---|---|
+| 1 | `normal` | Filtro apagado | "Robots: 3"; R02 (15%) y R03 (ERROR) marcados como críticos |
+| 2 | `normal` | Activar el filtro | "Robots críticos: 2 de 3": R02 y R03 |
+| 3 | `normal` | Rotar a horizontal y volver a vertical | El filtro sigue activo: "Robots críticos: 2 de 3" en ambas orientaciones |
+| 4 | `threshold` | Actualizar | "Robots críticos: 1 de 3": solo R03 (R02 con 20% no es crítico) |
+| 5 | `low_battery` | Actualizar | "Robots críticos: 3 de 3": R01 (10%), R02 (15%), R03 (ERROR) |
+| 6 | `recovered` | Actualizar | "Robots críticos: 2 de 3": R01 y R02 (R03 volvió a IDLE con 80%) |
+| 7 | `recovered` | Apagar el filtro | "Robots: 3" |
+
+Los pasos 4 a 6 muestran que la lista filtrada se actualiza cuando cambia la flota sin tocar el filtro; los pasos 2 y 7, que se actualiza cuando cambia el filtro. El proyecto no tiene tests automatizados, por lo que la verificación fue manual. La guía paso a paso está en `cambiosManualesParte3.md`.
+
+### Limitación
+
+El filtro se conserva ante rotación porque vive en el ViewModel, pero no tras la muerte del proceso: al reabrir arranca apagado. La consigna solo pide conservarlo ante cambios de configuración. Si se quisiera mantenerlo también tras la muerte del proceso, se podría guardar en un `SavedStateHandle`.
+
 ## Pendiente
 
-- **Punto 3:** filtro reactivo de robots críticos en el ViewModel.
 - **Punto 4:** las cuatro condiciones para solicitar, validadas también en el ViewModel, y el bloqueo de solicitudes duplicadas por robot.
